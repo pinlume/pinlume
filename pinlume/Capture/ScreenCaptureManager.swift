@@ -220,6 +220,26 @@ class ScreenCaptureManager {
         return captures
     }
 
+    /// Global display space (top-left origin at the primary display, y down)
+    /// used by ScreenCaptureKit's rect screenshot APIs. `NSScreen.frame` is in
+    /// AppKit space (bottom-left origin, y up), so only the primary screen
+    /// matches; other displays need a vertical flip.
+    nonisolated static func displaySpaceRect(
+        appKitFrame: CGRect,
+        displayID: CGDirectDisplayID?,
+        primaryHeight: CGFloat
+    ) -> CGRect {
+        if let displayID {
+            let bounds = CGDisplayBounds(displayID)
+            if !bounds.isEmpty { return bounds }
+        }
+        return CGRect(
+            x: appKitFrame.origin.x,
+            y: primaryHeight - appKitFrame.maxY,
+            width: appKitFrame.width,
+            height: appKitFrame.height)
+    }
+
     @available(macOS 26.0, *)
     private static func captureAllScreensImmediatelySCKRect(
         showsCursor: Bool,
@@ -230,6 +250,9 @@ class ScreenCaptureManager {
             timing?("SCK rect immediate: no screens — fallback")
             return nil
         }
+        let primaryHeight =
+            screens.first(where: { $0.frame.origin == .zero })?.frame.maxY
+            ?? screens.first?.frame.maxY ?? 0
 
         timing?("SCK rect immediate: begin screens=\(screens.count)")
         let captures = await withTaskGroup(
@@ -238,7 +261,13 @@ class ScreenCaptureManager {
         ) { group in
             for (index, screen) in screens.enumerated() {
                 group.addTask {
-                    let rect = screen.frame
+                    let displayID =
+                        screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
+                        as? CGDirectDisplayID
+                    let rect = Self.displaySpaceRect(
+                        appKitFrame: screen.frame,
+                        displayID: displayID,
+                        primaryHeight: primaryHeight)
                     let config = SCScreenshotConfiguration()
                     config.width = Int(rect.width * screen.backingScaleFactor)
                     config.height = Int(rect.height * screen.backingScaleFactor)
